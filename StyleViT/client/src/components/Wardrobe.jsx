@@ -119,6 +119,40 @@ function Wardrobe({ onSignOut }) {
     }
   }
 
+  async function handleDelete(item) {
+    if (!window.confirm(`Delete "${item.filename}" from your wardrobe?`)) return;
+    setError("");
+    try {
+      const response = await apiFetch(`/clothing-items/${item.id}`, {
+        method: "DELETE",
+      });
+      if (!response.ok) {
+        const data = await response.json().catch(() => ({}));
+        throw new Error(data.detail || `Delete failed (${response.status}).`);
+      }
+      await loadItems();
+    } catch (deleteError) {
+      setError(deleteError.message);
+    }
+  }
+
+  function renderDeleteButton(item) {
+    return (
+      <button
+        aria-label={`Delete ${item.filename}`}
+        className="wardrobe-delete-button"
+        onClick={(event) => {
+          event.stopPropagation();
+          handleDelete(item);
+        }}
+        title="Delete"
+        type="button"
+      >
+        ×
+      </button>
+    );
+  }
+
   function setPage(page) {
     window.history.replaceState(null, "", window.location.pathname);
     setActivePage(page);
@@ -283,18 +317,22 @@ function Wardrobe({ onSignOut }) {
                   </div>
                   {featuredItem ? (
                     <>
-                      <button
-                        aria-label={`Show ${featuredItem.filename}`}
-                        className="wardrobe-featured-item"
-                        onClick={() => setExpandedCategory(category.id)}
-                        type="button"
-                      >
-                        <img alt={featuredItem.filename} src={featuredItem.image_url} />
-                      </button>
+                                            <div className="wardrobe-featured-wrap">
+                        <button
+                          aria-label={`Show ${featuredItem.filename}`}
+                          className="wardrobe-featured-item"
+                          onClick={() => setExpandedCategory(category.id)}
+                          type="button"
+                        >
+                          <img alt={featuredItem.filename} src={featuredItem.image_url} />
+                        </button>
+                        {renderDeleteButton(featuredItem)}
+                      </div>
                       <div className="wardrobe-thumbnails">
                         {otherItems.slice(0, 2).map((item) => (
                           <div className="wardrobe-thumbnail" key={item.id}>
                             <img alt={item.filename} src={item.image_url} />
+                            {renderDeleteButton(item)}
                           </div>
                         ))}
                         {otherItems.length > 2 && (
@@ -309,6 +347,7 @@ function Wardrobe({ onSignOut }) {
                             <div className="wardrobe-expanded-item" key={item.id}>
                               <img alt="" src={item.image_url} />
                               <span>{item.filename}</span>
+                              {renderDeleteButton(item)}
                             </div>
                           ))}
                         </div>

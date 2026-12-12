@@ -3659,3 +3659,100 @@ body:has(.recommendations-dashboard-shell) {
   text-decoration: underline;
   cursor: pointer;
 }
+
+
+/* ---------- Try-on canvas ---------- */
+.try-on-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.try-on-canvas {
+  display: block;
+  width: auto;
+  max-width: 100%;
+  height: auto;
+  max-height: min(72vh, 820px);
+  border: 1px solid var(--line);
+  background: #fff;
+}
+
+.try-on-empty {
+  display: grid;
+  gap: 10px;
+  max-width: 420px;
+  padding: 24px;
+  text-align: center;
+}
+
+.try-on-empty p {
+  margin: 0;
+  font-size: 1.1rem;
+}
+
+.try-on-empty small {
+  color: var(--muted);
+  line-height: 1.5;
+}
+
+.try-on-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-family: var(--mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.1em;
+  cursor: pointer;
+}
+
+
+/* ---------- Delete button ---------- */
+.wardrobe-featured-wrap,
+.wardrobe-thumbnail,
+.wardrobe-expanded-item {
+  position: relative;
+}
+
+.wardrobe-delete-button {
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  z-index: 2;
+  display: grid;
+  width: 26px;
+  height: 26px;
+  place-items: center;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: #fff;
+  color: var(--ink);
+  font-size: 16px;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.wardrobe-delete-button:hover,
+.wardrobe-delete-button:focus-visible {
+  border-color: #b00020;
+  background: #b00020;
+  color: #fff;
+}
+
+.wardrobe-thumbnail .wardrobe-delete-button {
+  top: 3px;
+  right: 3px;
+  width: 20px;
+  height: 20px;
+  font-size: 14px;
+}
+
+.wardrobe-expanded-item .wardrobe-delete-button {
+  position: static;
+  width: 20px;
+  height: 20px;
+  flex-shrink: 0;
+  margin-left: auto;
+  font-size: 14px;
+}

@@ -25,17 +25,22 @@ def _load_model() -> tuple[
     return model, weights.transforms(), device
 
 
+def _to_rgb(image: Image.Image) -> Image.Image:
+    # Transparent cut-outs are placed on white so they look like product photos.
+    if image.mode in ("RGBA", "LA") or "transparency" in image.info:
+        rgba = image.convert("RGBA")
+        white = Image.new("RGBA", rgba.size, (255, 255, 255, 255))
+        return Image.alpha_composite(white, rgba).convert("RGB")
+    return image.convert("RGB")
+
 def _prepare_image(
     image: ImageInput, transform: Callable[[Image.Image], Tensor]
 ) -> Tensor:
     if isinstance(image, Image.Image):
-        rgb_image = image.convert("RGB")
-        return transform(rgb_image)
+        return transform(_to_rgb(image))
 
     with Image.open(image) as opened_image:
-        rgb_image = opened_image.convert("RGB")
-        return transform(rgb_image)
-
+        return transform(_to_rgb(opened_image))
 
 def outfit_compatibility(image1: ImageInput, image2: ImageInput) -> float:
     """Return a 0–100 visual-similarity score for two clothing images.

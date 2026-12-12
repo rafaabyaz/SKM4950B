@@ -1,4 +1,18 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { detectPose } from "../lib/pose.js";
+import {
+  drawGarment,
+  drawSkeleton,
+  drawTop,
+  fitBottom,
+  fitFixed,
+  hasTorso,
+  loadImage,
+  prepareGarment,
+} from "../lib/garment.js";
+
+const MAX_CANVAS_SIDE = 960;
+const MAX_PHOTO_BYTES = 10 * 1024 * 1024;
 
 function VirtualTryOn({
   items,
@@ -12,11 +26,29 @@ function VirtualTryOn({
   const [topId, setTopId] = useState(String(initialTopId));
   const [bottomId, setBottomId] = useState(String(initialBottomId));
   const [scale, setScale] = useState(1);
-  const [fittingModel, setFittingModel] = useState("silhouette_match");
+  const [mode, setMode] = useState("pose_aware");
+  const [showSkeleton, setShowSkeleton] = useState(false);
   const [captureStatus, setCaptureStatus] = useState("");
+  const [person, setPerson] = useState(null);
+  const [landmarks, setLandmarks] = useState(null);
+  const [detectMs, setDetectMs] = useState(null);
+  const [isBusy, setIsBusy] = useState(false);
+  const [topGarment, setTopGarment] = useState(null);
+  const [bottomGarment, setBottomGarment] = useState(null);
+  const [consoleLines, setConsoleLines] = useState(["> WAITING FOR A FULL-BODY PHOTO"]);
+  const canvasRef = useRef(null);
+  const fileInputRef = useRef(null);
+
   const selectedTop = tops.find((item) => String(item.id) === topId) ?? tops[0];
   const selectedBottom =
     bottoms.find((item) => String(item.id) === bottomId) ?? bottoms[0];
+  const topUrl = selectedTop?.image_url;
+  const bottomUrl = selectedBottom?.image_url;
+  const readyTop = topGarment && topGarment.url === topUrl ? topGarment : null;
+  const readyBottom =
+    bottomGarment && bottomGarment.url === bottomUrl ? bottomGarment : null;
+
+  const log = (line) => setConsoleLines((lines) => [...lines, line].slice(-5));
 
   function selectNextAsset(assetItems, currentItem, setAssetId) {
     if (assetItems.length < 2) return;
@@ -25,22 +57,151 @@ function VirtualTryOn({
     setAssetId(String(nextItem.id));
   }
 
-  function captureCanvas() {
-    const svg = document.getElementById("pose-canvas-svg");
-    if (!svg) {
-      setCaptureStatus("Canvas capture is unavailable.");
+  // Prepare (clean + measure) the selected garments whenever they change.
+  useEffect(() => {
+    if (!topUrl) {
+      setTopGarment(null);
+      return undefined;
+    }
+    let cancelled = false;
+    prepareGarment(topUrl)
+      .then((prepared) => {
+        if (!cancelled) setTopGarment({ url: topUrl, ...prepared });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setTopGarment(null);
+        log(`> UPPER GARMENT FAILED: ${error.message}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [topUrl]);
+
+  useEffect(() => {
+    if (!bottomUrl) {
+      setBottomGarment(null);
+      return undefined;
+    }
+    let cancelled = false;
+    prepareGarment(bottomUrl)
+      .then((prepared) => {
+        if (!cancelled) setBottomGarment({ url: bottomUrl, ...prepared });
+      })
+      .catch((error) => {
+        if (cancelled) return;
+        setBottomGarment(null);
+        log(`> LOWER GARMENT FAILED: ${error.message}`);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [bottomUrl]);
+
+  // Draw the person, then the garments, then (optionally) the skeleton.
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !person) return;
+
+    canvas.width = person.width;
+    canvas.height = person.height;
+    const context = canvas.getContext("2d");
+    context.drawImage(person.canvas, 0, 0);
+
+    const layers = [
+      { kind: "bottom", garment: readyBottom },
+      { kind: "top", garment: readyTop },
+    ];
+    for (const { kind, garment } of layers) {
+      if (!garment) continue;
+            if (mode === "fixed_overlay") {
+        const matrix = fitFixed(kind, garment.bounds, person.width, person.height, scale);
+        drawGarment(context, garment.canvas, matrix);
+      } else if (landmarks && kind === "top") {
+        drawTop(context, garment, landmarks, person.width, person.height, scale);
+      } else if (landmarks) {
+        const matrix = fitBottom(landmarks, garment.bounds, person.width, person.height, scale);
+        drawGarment(context, garment.canvas, matrix);
+      }
+    }
+
+    if (showSkeleton && landmarks) {
+      drawSkeleton(context, landmarks, person.width, person.height);
+    }
+  }, [person, landmarks, readyTop, readyBottom, mode, scale, showSkeleton]);
+
+  async function handlePhoto(event) {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    if (!file.type.startsWith("image/")) {
+      log("> THAT FILE IS NOT AN IMAGE");
+      return;
+    }
+    if (file.size > MAX_PHOTO_BYTES) {
+      log("> PHOTO IS OVER 10 MB, USE A SMALLER ONE");
       return;
     }
 
-    const source = new XMLSerializer().serializeToString(svg);
-    const blob = new Blob([source], { type: "image/svg+xml;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const link = document.createElement("a");
-    link.href = url;
-    link.download = "stylevit-pose-canvas.svg";
-    link.click();
-    URL.revokeObjectURL(url);
-    setCaptureStatus("POSE CANVAS CAPTURED");
+    const url = URL.createObjectURL(file);
+    setIsBusy(true);
+    try {
+      log("> LOADING PHOTO...");
+      const image = await loadImage(url);
+      const shrink = Math.min(1, MAX_CANVAS_SIDE / Math.max(image.naturalWidth, image.naturalHeight));
+      const width = Math.round(image.naturalWidth * shrink);
+      const height = Math.round(image.naturalHeight * shrink);
+
+      // Detect on the same pixels we display, so landmarks always line up.
+      const photoCanvas = document.createElement("canvas");
+      photoCanvas.width = width;
+      photoCanvas.height = height;
+      photoCanvas.getContext("2d").drawImage(image, 0, 0, width, height);
+
+      log("> LOADING POSE MODEL (FIRST TIME TAKES A FEW SECONDS)...");
+      const { landmarks: found, ms } = await detectPose(photoCanvas);
+
+      setPerson({ canvas: photoCanvas, width, height });
+      setLandmarks(found);
+      setDetectMs(ms);
+      if (!found) {
+        log("> NO PERSON FOUND. TRY A CLEAR FULL-BODY PHOTO.");
+      } else if (!hasTorso(found)) {
+        log("> SHOULDERS OR HIPS NOT VISIBLE. USE A FULL-BODY PHOTO.");
+      } else {
+        log(`> POSE DETECTED: ${found.length} LANDMARKS IN ${Math.round(ms)} MS`);
+      }
+    } catch (error) {
+      log(`> ERROR: ${error.message}`);
+    } finally {
+      URL.revokeObjectURL(url);
+      setIsBusy(false);
+    }
+  }
+
+  function captureCanvas() {
+    const canvas = canvasRef.current;
+    if (!canvas) {
+      setCaptureStatus("Upload a photo first.");
+      return;
+    }
+    try {
+      canvas.toBlob((blob) => {
+        if (!blob) {
+          setCaptureStatus("Capture failed.");
+          return;
+        }
+        const url = URL.createObjectURL(blob);
+        const link = document.createElement("a");
+        link.href = url;
+        link.download = "stylevit-tryon.png";
+        link.click();
+        URL.revokeObjectURL(url);
+        setCaptureStatus("TRY-ON IMAGE SAVED");
+      }, "image/png");
+    } catch {
+      setCaptureStatus("Capture blocked by the browser.");
+    }
   }
 
   return (
@@ -57,58 +218,28 @@ function VirtualTryOn({
               <h1 id="virtual-try-on-title">POSE AWARE CANVAS</h1>
             </div>
             <div className="try-on-live-status">
-              <span>LIVE STREAM</span>
-              <span>0.024ms LATENCY</span>
+              <span>{person ? "PHOTO LOADED" : "NO PHOTO"}</span>
+              <span>
+                {detectMs === null ? "DETECTION IDLE" : `${Math.round(detectMs)}ms DETECTION`}
+              </span>
             </div>
           </div>
-          <section aria-label="Pose estimation viewport" className="try-on-stage">
-            <svg
-              aria-label="Full-body pose estimation rig with tracked keypoints"
-              className="pose-canvas-svg"
-              id="pose-canvas-svg"
-              role="img"
-              viewBox="0 0 720 720"
-            >
-              <rect className="pose-canvas-background" height="720" width="720" />
-              <g className="pose-callout">
-                <path d="M388 156h120" />
-                <text x="514" y="151">NODE HEAD</text>
-                <text x="514" y="166">0.98 CONF</text>
-                <path d="M278 334h-95" />
-                <text x="69" y="330">NODE PELVIS</text>
-                <text x="69" y="345">1.00 CONF</text>
-              </g>
-              <g
-                className="pose-rig"
-                transform={`translate(360 360) scale(${scale}) translate(-360 -360)`}
-              >
-                <path d="M360 163 360 230 360 365 339 493 333 595 M360 365 381 493 387 595 M360 230 305 267 274 358 258 386 M360 230 415 267 446 358 462 386" />
-                <path d="M339 493 381 493" />
-                <rect className="torso-bounds" height="150" width="122" x="299" y="218" />
-                <path className="pose-head" d="M348 150h24" />
-                {[
-                  [348, 150], [354, 150], [360, 150], [366, 150], [372, 150],
-                  [360, 163], [360, 230], [305, 267], [415, 267], [274, 358],
-                  [446, 358], [258, 386], [462, 386], [360, 365], [339, 493],
-                  [381, 493], [333, 595], [387, 595], [320, 236], [400, 236],
-                  [300, 248], [420, 248],
-                  [340, 162], [380, 162], [340, 185], [380, 185],
-                  [330, 230], [390, 230], [320, 260], [400, 260],
-                  [350, 290], [370, 290], [350, 330],
-                ].map(([x, y]) => (
-                  <circle className="pose-keypoint" cx={x} cy={y} key={`${x}-${y}`} r="4" />
-                ))}
-              </g>
-              <g className="torso-label">
-                <text textAnchor="middle" x="360" y="306">TARGET LAYER: TORSO</text>
-                <text textAnchor="middle" x="360" y="321">(L1: ACTIVE)</text>
-              </g>
-              <g className="pose-metadata">
-                <text x="16" y="645">■ VIEWPORT X: 1280px</text>
-                <text x="16" y="663">■ VIEWPORT Y: 720px</text>
-                <text x="16" y="681">■ POSE ID: D098A-Z</text>
-              </g>
-            </svg>
+          <section aria-label="Try-on viewport" className="try-on-stage">
+            {person ? (
+              <canvas
+                aria-label="Your photo with the selected garments fitted to your pose"
+                className="try-on-canvas"
+                ref={canvasRef}
+              />
+            ) : (
+              <div className="try-on-empty">
+                <p>{isBusy ? "Detecting pose..." : "Upload a full-body photo to begin."}</p>
+                <small>
+                  Stand facing the camera with your shoulders, hips and ankles in frame.
+                  Your photo is processed in your browser and is never uploaded.
+                </small>
+              </div>
+            )}
           </section>
         </div>
 
@@ -117,32 +248,53 @@ function VirtualTryOn({
             <h2>SYSTEM CONTROLS</h2>
             <span>CALIBRATION &amp; OUTPUT</span>
           </div>
+
+          <input
+            accept="image/*"
+            hidden
+            onChange={handlePhoto}
+            ref={fileInputRef}
+            type="file"
+          />
+          <button
+            className="outline-button"
+            disabled={isBusy}
+            onClick={() => fileInputRef.current?.click()}
+            type="button"
+          >
+            {isBusy ? "WORKING..." : person ? "CHANGE PHOTO" : "UPLOAD PHOTO"}
+          </button>
+
           <label className="try-on-select">
-            <span>FITTING MODEL</span>
-            <select
-              onChange={(event) => setFittingModel(event.target.value)}
-              value={fittingModel}
-            >
-              <option value="silhouette_match">Silhouette Match</option>
-              <option value="body_mesh">Body Mesh</option>
-              <option value="affine_transform">Affine Transform</option>
+            <span>FITTING MODE</span>
+            <select onChange={(event) => setMode(event.target.value)} value={mode}>
+              <option value="pose_aware">Pose-aware (affine transform)</option>
+              <option value="fixed_overlay">Fixed overlay (baseline)</option>
             </select>
           </label>
           <label className="fit-scale-control">
             <span>SCALE MULTIPLIER</span>
             <input
-              max="1.2"
-              min="0.5"
+              max="1.3"
+              min="0.7"
               onChange={(event) => setScale(Number(event.target.value))}
-              step="0.1"
+              step="0.05"
               type="range"
               value={scale}
             />
             <span className="fit-scale-labels">
-              <span>0.5x</span>
-              <span>{scale.toFixed(1)}x</span>
-              <span>1.2x</span>
+              <span>0.7x</span>
+              <span>{scale.toFixed(2)}x</span>
+              <span>1.3x</span>
             </span>
+          </label>
+          <label className="try-on-toggle">
+            <input
+              checked={showSkeleton}
+              onChange={(event) => setShowSkeleton(event.target.checked)}
+              type="checkbox"
+            />
+            <span>SHOW DETECTED SKELETON</span>
           </label>
 
           <div className="try-on-assets-heading">OBJECT ASSETS</div>
@@ -158,7 +310,7 @@ function VirtualTryOn({
                 <img alt="" src={selectedTop.image_url} />
                 <span className="try-on-asset-copy">
                   <strong>{selectedTop.filename}</strong>
-                  <small>SIZE: MEDIUM (EU 40)</small>
+                  <small>{selectedTop.category.toUpperCase()}</small>
                 </span>
                 <span aria-hidden="true" className="try-on-asset-check">✓</span>
               </button>
@@ -178,7 +330,7 @@ function VirtualTryOn({
                 <img alt="" src={selectedBottom.image_url} />
                 <span className="try-on-asset-copy">
                   <strong>{selectedBottom.filename}</strong>
-                  <small>SIZE: 32/32</small>
+                  <small>{selectedBottom.category.toUpperCase()}</small>
                 </span>
               </button>
             ) : (
@@ -199,6 +351,7 @@ function VirtualTryOn({
             </button>
             <button
               className="black-button"
+              disabled={!person}
               onClick={captureCanvas}
               type="button"
             >
@@ -215,10 +368,9 @@ function VirtualTryOn({
           </div>
 
           <div aria-label="Processing console" className="try-on-console">
-            <p>&gt; POSE TRACKER INITIALIZED...</p>
-            <p>&gt; MAPPING KEYPOINTS [33/33] SUCCESS</p>
-            <p>&gt; SPLICING VIRTUAL TEXTURES...</p>
-            <p>&gt; READY FOR RENDER CANVAS</p>
+            {consoleLines.map((line, index) => (
+              <p key={`${index}-${line}`}>{line}</p>
+            ))}
           </div>
         </aside>
       </div>
