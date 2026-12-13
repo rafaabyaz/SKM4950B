@@ -29,14 +29,8 @@ function OutfitGenerator({ items, isLoading }) {
     setRecommendation(null);
 
     try {
-      const candidates = [];
-      for (const top of tops) {
-        for (const bottom of bottoms) {
-          candidates.push([top, bottom]);
-          if (candidates.length === 4) break;
-        }
-        if (candidates.length === 4) break;
-      }
+      const allPairs = tops.flatMap((top) => bottoms.map((bottom) => [top, bottom]));
+      const candidates = allPairs.sort(() => Math.random() - 0.5).slice(0, 12);
 
       const scoredCandidates = [];
       for (const [top, bottom] of candidates) {
@@ -147,11 +141,12 @@ function OutfitGenerator({ items, isLoading }) {
                 </p>
                 <strong>
                   {recommendation.compatibility_percentage.toFixed(1)}%
-                  <small> VISUAL SIMILARITY</small>
+                  <small> COMPATIBILITY</small>
                 </strong>
                 <small>
-                  ViT-B/16 similarity is a visual signal, not a learned
-                  occasion-specific style judgment.
+                  Score from the trained ViT-B/16 outfit-compatibility model.
+                  It judges how well the pieces go together and does not use
+                  the occasion yet.
                 </small>
               </div>
             </article>
@@ -165,8 +160,7 @@ function OutfitGenerator({ items, isLoading }) {
               <div className="ai-status-rule" />
               <strong>{recommendation.recommendation}</strong>
               <span>
-                {recommendation.compatibility_percentage.toFixed(1)}% VISUAL
-                SIMILARITY
+                {recommendation.compatibility_percentage.toFixed(1)}% COMPATIBILITY
               </span>
             </div>
           ) : (

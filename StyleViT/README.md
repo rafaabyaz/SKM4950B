@@ -20,7 +20,8 @@ virtual try-on.
 │       ├── main.jsx
 │       └── style.css
 └── server/                 # FastAPI backend
-    ├── ai_model.py         # ViT-based clothing image similarity
+    ├── models/             # trained outfit-compatibility scorer checkpoint
+    ├── outfit_model.py     # ViT-B/16 features + trained outfit scorer
     ├── main.py
     └── requirements.txt
 ```
@@ -68,13 +69,13 @@ the `file` field plus a category, stores it in Supabase Storage, and records its
 metadata. `GET /clothing-items/` returns wardrobe metadata with temporary signed
 image URLs for the client dashboard.
 `POST /outfit-compatibility/` accepts `top_id` and `bottom_id`, loads the
-corresponding stored images, and returns an exploratory ViT visual-similarity
-percentage and recommendation text.
+corresponding stored images, and returns a compatibility percentage from the
+trained ViT-B/16 outfit-compatibility model plus recommendation text.
 
 The frontend follows the four dashboard frames in the StyleViT design: wardrobe
 management, AI intelligence, virtual try-on, and outfit recommendations.
 
-The backend's `outfit_compatibility` function in `server/ai_model.py` compares
-two clothing images with ImageNet-pretrained ViT-B/16 embeddings. Its percentage
-is a visual similarity estimate, not a calibrated outfit-compatibility
-prediction. The pretrained weights are downloaded on the first model use.
+The backend's `score_items` function in `server/outfit_model.py` encodes each
+garment with an ImageNet-pretrained ViT-B/16 (weights downloaded on first use),
+then a small transformer trained on the Polyvore Outfits compatibility task
+scores the outfit. Item features are cached in the `item_embeddings` table.

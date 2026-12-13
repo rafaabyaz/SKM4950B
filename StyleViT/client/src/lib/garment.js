@@ -420,13 +420,10 @@ const sub = (p, q) => [p[0] - q[0], p[1] - q[1]];
 const mul = (p, k) => [p[0] * k, p[1] * k];
 const byX = (p, q) => (p[0] <= q[0] ? [p, q] : [q, p]);
 
-// Shrinks or grows the three destination points around their centre.
-function scaleAround(points, factor) {
-  const centre = [
-    (points[0][0] + points[1][0] + points[2][0]) / 3,
-    (points[0][1] + points[1][1] + points[2][1]) / 3,
-  ];
-  return points.map((p) => add(centre, mul(sub(p, centre), factor)));
+// Shrinks or grows the destination points around a fixed anchor on the body
+// (the neckline for tops, the waist for bottoms), so the garment stays attached.
+function scaleAround(points, factor, origin) {
+  return points.map((p) => add(origin, mul(sub(p, origin), factor)));
 }
 
 export function hasTorso(landmarks) {
@@ -468,14 +465,15 @@ export function fitTop(landmarks, garment, width, height, scale = 1) {
   ];
 
   const body = sub(hipMid, shoulderMid);
-  const drop = mul(body, 0.04);
+  const drop = mul(body, -0.06);
   const dst = scaleAround(
     [
-      add(add(shoulderMid, mul(sub(shoulderA, shoulderMid), 1.3)), drop),
-      add(add(shoulderMid, mul(sub(shoulderB, shoulderMid), 1.3)), drop),
+      add(add(shoulderMid, mul(sub(shoulderA, shoulderMid), 1.4)), drop),
+      add(add(shoulderMid, mul(sub(shoulderB, shoulderMid), 1.4)), drop),
       add(hipMid, mul(body, 0.15)),
     ],
     scale,
+    add(shoulderMid, drop),
   );
   return computeAffine(src, dst);
 }
@@ -578,6 +576,7 @@ export function fitBottom(landmarks, bounds, width, height, scale = 1) {
       hem,
     ],
     scale,
+    add(hipMid, lift),
   );
   return computeAffine(src, dst);
 }

@@ -11,7 +11,7 @@ from pydantic import BaseModel
 from rembg import new_session, remove
 from supabase import Client, create_client
 
-from ai_model import outfit_compatibility
+from outfit_model import score_items
 
 load_dotenv(Path(__file__).with_name(".env"))
 
@@ -155,17 +155,7 @@ def get_outfit_compatibility(
             detail="Select a top and a bottom to generate an outfit recommendation.",
         )
 
-    top_image_bytes = supabase.storage.from_(STORAGE_BUCKET).download(
-        top_item["storage_path"]
-    )
-    bottom_image_bytes = supabase.storage.from_(STORAGE_BUCKET).download(
-        bottom_item["storage_path"]
-    )
-    with (
-        Image.open(BytesIO(top_image_bytes)) as top_image,
-        Image.open(BytesIO(bottom_image_bytes)) as bottom_image,
-    ):
-        score = round(outfit_compatibility(top_image, bottom_image), 1)
+    score = round(score_items(supabase, [top_item, bottom_item], STORAGE_BUCKET), 1)
 
     if score >= 70:
         recommendation = "A promising visual match"
